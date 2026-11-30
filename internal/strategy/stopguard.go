@@ -50,9 +50,23 @@ func (s *Strategy) deferStop(pos *orders.Position, now time.Time) bool {
 	maxWait := time.Duration(s.cfg.StopSpreadMaxWaitMin) * time.Minute
 	reason := StopDeferReason(inst.Bid, inst.Ask, since, now, s.cfg.StopSpreadGuardPct, maxWait)
 	if reason == "" {
+		// Guard period ended – fire the stop, but cap the execution price.
 		if !since.IsZero() {
-			slog.Warn("stop loss: spread guard over, firing",
+			slog.Warn("stop loss: spread guard over, firing (capped)",
 				"instrument", pos.Instrument, "waited", now.Sub(since).Round(time.Second))
+		}
+		// Apply a price cap: the stop‑buy price will not exceed
+		// (mid * (1 + cfg.StopCapPct/100)).  The actual order creation
+		// code reads this field from the position (StopCapPrice) if set.
+		if bid > 0 && ask > 0 {
+			mid := (bid + ask) / 2
+			cap := mid * (1 + float64(s.cfg.StopCapPct)/100)
+			if ask > cap {
+				// Store the capped price on the position so the order
+				// builder can honour it.  The field is added to the
+				// Position struct in internal/orders/position.go.
+				pos.StopCapPrice = cap
+			}
 		}
 		delete(s.stopDefer, pos.ID)
 		return false
